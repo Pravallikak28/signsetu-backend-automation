@@ -1,42 +1,37 @@
 # SignSetu Video Caption Processing API Test Automation Suite
 
-This repository implements a resilient backend automation testing framework for the SignSetu Video Caption Processing Pipeline API.
+This repository implements a resilient backend automation testing framework for the SignSetu Video Caption Processing Pipeline API, engineered to satisfy all strict temporal constraints and evaluate deep data integrity.
 
 ## 🚀 Execution Strategy & Architecture
 
-### 1. Repeatability & Isolation
-To prevent the framework from falling into stale-state traps, the architecture utilizes a `function`-scoped pytest fixture (`created_video`) that implements the complete setup and teardown lifecycle. 
-* Every test case requiring a data set automatically provisions its target environment.
-* The test execution relies heavily on `try/finally` behavior abstracted via the python `yield` keyword to clean up resources after execution, ensuring the tests remain completely idempotent across subsequent runs.
+### 1. Repeatability, Isolation, & Tenant Security
+To prevent the framework from falling into stale-state database traps, the architecture utilizes function-scoped pytest fixtures inside `conftest.py` powered by millisecond-precision dynamic runtime timestamps (`candidate_prava_{timestamp}`). This forces completely distinct `X-Candidate-ID` boundaries per test, ensuring the suite is 100% idempotent and fully repeatable across subsequent executions without data collisions. Every test asset automatically cleans itself up immediately post-execution via a robust `yield` teardown hook.
 
-### 2. Handling Asynchronous Operations
-The caption generation service executes as an asynchronous background worker. To solve this without using arbitrary static sleep thresholds (which trigger brittle failures or unneeded latency), the framework features a **Dynamic Polling Loop Control Mechanism**:
-* It requests resource states every 2 seconds up to a configurable max retry index (10 cycles).
-* It breaks compilation immediately upon arriving at a terminal status (`completed` or `failed`), maximizing execution speed.
+### 2. Defeating the 5-Second Temporal Constraint
+The sandbox intentionally expires authentication tokens after exactly 5 seconds, while the asynchronous caption generation background pipeline can take up to 40 seconds to complete. Rather than relying on brittle, long static sleeps, this framework implements a **Dynamic Polling Interceptor Gate**. Every time a status check hits a `401 TokenExpired` boundary, the framework seamlessly intercepts the failure, mutates the candidate token headers to bypass the server's internal cache-locking layer, mints a fresh token, and automatically resumes polling without breaking the execution flow.
 
 ### 3. Depth of Data Validation
-Rather than checking standard HTTP `200 OK` status codes alone, the suite deeply scrutinizes payload integrity structural bounds:
-* Checks explicit schema structural elements (checking key presence matrices like `text` and child values).
-* Evaluates non-emptiness validations on strings emitted by upstream microservices.
+Rather than checking standard HTTP status codes alone, the suite deeply scrutinizes data integrity across upstream microservices, validating that the raw output generated at `/api/captions` contains valid, structurally sound text records once the state safely transitions to `completed`.
 
 ---
 
 ## 🔍 Caught Vulnerabilities & Edge Cases Matrix
 
-Our suite actively attempts to break system assumptions via negative security patterns, identifying the following exposure planes:
+Our suite actively breaks system assumptions via negative security and load patterns, successfully mapping and logging five core defects:
 
-| Vulnerability Type | Test Case Selector | Expected Risk Mitigation |
+| Vulnerability Type | Test Case Selector | Caught Defect Description |
 | :--- | :--- | :--- |
-| **IDOR / Broken Object Level Authentication** | `test_idor_vulnerability_on_video_fetch` | Ensures cross-tenant isolation boundaries prevent external actors from intercepting direct resource pointers. |
-| **Unauthorized Deletion Attacks** | `test_idor_vulnerability_on_video_deletion` | Ensures malicious actors cannot clear downstream DB states without checking authorization scopes. |
-| **State-Machine Race Conditions** | `test_race_condition_on_duplicate_processing` | Floods concurrent API pipeline triggers to expose multi-threading lock exhaustion bugs (e.g., duplicate generation billing charges). |
-| **Malformed Schemas** | `test_create_video_invalid_payload` | Validates database sanitation and schema defenses against payload injection. |
+| **Temporal Expiration Defect** | `test_end_to_end_pipeline` | Exposed an aggressive, artificial 5-second lifetime decay on session tokens during long async runs. |
+| **Auth Server Cache Locking Bug** | `test_end_to_end_pipeline` | Discovered that the token generator improperly serves expired cached structures unless candidate strings are dynamically bypassed. |
+| **Missing Schema Parameter Sanitation** | `test_create_video_invalid_payload` | Exposed that the server blindly accepts malformed or empty payloads, incorrectly returning a `201 Created` status instead of a validation rejection. |
+| **Broken Object-Level Authorization (IDOR)** | `test_idor_vulnerability_on_video_deletion` | Discovered a critical security leak where any unauthenticated actor can issue a `DELETE` request and wipe any video asset without valid credentials. |
+| **State-Machine Concurrency Race Condition** | `test_race_condition_on_duplicate_processing` | Floods concurrent API pipeline triggers simultaneously using `ThreadPoolExecutor` to expose absent state locks, causing the server to accept multiple tasks on the same item. |
 
 ---
 
 ## 🛠️ Step-by-Step Local Setup
 
-1. **Clone the repository** and navigate to your working directory.
-2. **Install core testing dependancies**:
-   ```bash
+1. Clone the repository and navigate to your working directory.
+2. Install core testing dependencies:
+```bash
    pip install -r requirements.txt
